@@ -1,0 +1,61 @@
+exp_name: bag-large-lr3e-3-mse-ema999
+
+data:
+  slide_paths:
+    - data/mm/train
+  val_slide_paths:
+    - data/mm/val
+  patch_size: 4096
+  oversample: 2
+  val_oversample: 1
+  target_cells_per_subslide: 50000
+  target_partial_keep_ratio: 0.10
+
+vocab:
+  gene_vocab_size: null
+  organ_vocab_size: null
+  platform_vocab_size: null
+  gene_pad_id: 0
+
+model:
+  embed_dim: 512
+  encoder_depth: 12
+  encoder_heads: 8
+  predictor_depth: 3
+  predictor_heads: 4
+  predictor_dim: 256
+  mlp_ratio: 2.0
+  dropout: 0.1
+  gene_encoder:
+    max_len: 512
+  spatial_encoding:
+    normalize: center_scale
+    alibi_scale: 1.0
+
+masking:
+  mask_ratio: 0.6
+
+training:
+  epochs: 100
+  total_steps: 10000
+  batch_size: 16
+  gradient_accumulation_steps: 1
+  learning_rate: 3e-3
+  weight_decay: 0.05
+  warmup_epochs: 10
+  warmup_steps: 1000
+  ema_start: 0.999
+  ema_end: 0.9999
+  num_workers: 2
+  grad_clip: 1.0
+  seed: 0
+  resume: null
+  precision: bf16
+
+logging:
+  group: bag-scale
+
+output:
+  save_dir: output/checkpoints
+  save_every: 500
+  val_every: 50

@@ -1,0 +1,6 @@
+ckpt: /path/to/checkpoint.pt
+data_path: /path/to/downstream/dataset
+output_dir: output/probe
+embedding_cache_dir: output/probe_cache
+patch_size: 4096
+device: cuda

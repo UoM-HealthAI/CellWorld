@@ -1,0 +1,28 @@
+pretrained_ckpt: /path/to/pretrained/checkpoint.pt
+data_path: /path/to/downstream/data
+data_variant: hvg
+dataset_name: cosmx_liver_normal
+task: annotation
+output_dir: output/finetune
+
+spatial_key: spatial
+patch_size: 4096
+radius_idx: 3
+
+tuning_mode: last_k
+last_k: 2
+head_type: mlp
+hidden_dim: 256
+dropout: 0.1
+
+encoder_lr: 1.0e-5
+head_lr: 1.0e-3
+weight_decay: 1.0e-4
+max_epochs: 50
+patience: 5
+gradient_accumulation_steps: 1
+
+device: cuda
+precision: bf16
+num_workers: 0
+seed: 42

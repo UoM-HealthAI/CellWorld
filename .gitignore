@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.claude/
+.vscode/
+.ipynb_checkpoints/
+build/
+dist/
+*.egg-info/
+data/mm/
+logs
+output/
+*.sqsh
