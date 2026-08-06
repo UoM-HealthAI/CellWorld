@@ -214,9 +214,6 @@ python -m pip install -e '.[dev]'
 pytest
 ```
 
-See `CONTRIBUTING.md` for contribution guidelines and `CITATION.cff` for the
-machine-readable software citation.
-
 ## License
 
 CellWorld is released under the MIT License. See `LICENSE` for details.
