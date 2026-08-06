@@ -8,7 +8,7 @@ from torch.utils.data import DataLoader
 
 from data.tokenizer import Tokenizer
 from finetune.checkpoint import load_finetuned_checkpoint
-from finetune.data import H5ADPatchDataset, collate_single
+from finetune.data import H5ADHilbertDataset, collate_finetune
 
 
 @torch.no_grad()
@@ -26,7 +26,7 @@ def predict_h5ad(
     max_len = int(
         payload["architecture"]["model"]["gene_encoder"]["max_len"]
     )
-    dataset = H5ADPatchDataset(
+    dataset = H5ADHilbertDataset(
         [Path(input_path)],
         Tokenizer(),
         task,
@@ -40,7 +40,7 @@ def predict_h5ad(
         batch_size=1,
         shuffle=False,
         num_workers=num_workers,
-        collate_fn=collate_single,
+        collate_fn=collate_finetune,
     )
     adata = sc.read_h5ad(input_path)
     raw_outputs = np.empty((adata.n_obs, task.output_dim), dtype=np.float32)
@@ -61,7 +61,7 @@ def predict_h5ad(
             enabled=amp_dtype != torch.float32,
         ):
             patch_outputs = model(model_batch)
-        raw_outputs[sample["cell_indices"].numpy()] = (
+        raw_outputs[sample["cell_indices"][0].numpy()] = (
             patch_outputs[0].float().cpu().numpy()
         )
 

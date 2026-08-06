@@ -70,7 +70,7 @@ def hilbert_order(coordinates, grid_size=512):
 
 
 @dataclass(frozen=True)
-class Slide:
+class H5ADSlide:
     path: Path
     gene_ids: np.ndarray
     coordinates: np.ndarray
@@ -79,14 +79,16 @@ class Slide:
 
 
 def _load_slide(path, tokenizer, spatial_key):
+    path = Path(path)
     adata = sc.read_h5ad(path, backed="r")
-    slide = Slide(
-        path=Path(path),
+    coordinates = normalize_coordinates(adata.obsm[spatial_key])
+    slide = H5ADSlide(
+        path=path,
         gene_ids=np.asarray(
             [tokenizer.encode_gene(str(gene)) for gene in adata.var_names],
             dtype=np.int64,
         ),
-        coordinates=normalize_coordinates(adata.obsm[spatial_key]),
+        coordinates=coordinates,
         organ_id=tokenizer.encode_metadata(
             "organ", adata.uns.get("organ", "unknown")
         ),
@@ -108,7 +110,44 @@ def _dense_rows(matrix, indices):
     return np.asarray(rows, dtype=np.float32)[inverse_order]
 
 
-class H5ADPatchDataset(Dataset):
+def _build_patch_sample(
+    slide,
+    slide_index,
+    cell_indices,
+    task,
+    max_len,
+    with_targets,
+):
+    adata = sc.read_h5ad(slide.path, backed="r")
+    expression = _dense_rows(adata.X, cell_indices)
+    selected_indices, selected_values = select_topk_genes(
+        expression,
+        max_len,
+    )
+    gene_ids, values, gene_offsets = pack_gene_inputs(
+        slide.gene_ids,
+        selected_indices,
+        selected_values,
+    )
+    sample = {
+        "gene_ids": torch.from_numpy(gene_ids),
+        "values": torch.from_numpy(values),
+        "gene_offsets": torch.from_numpy(gene_offsets),
+        "coordinates": torch.from_numpy(slide.coordinates[cell_indices]),
+        "organ_id": torch.tensor(slide.organ_id, dtype=torch.long),
+        "platform_id": torch.tensor(slide.platform_id, dtype=torch.long),
+        "cell_indices": torch.from_numpy(
+            cell_indices.astype(np.int64, copy=False)
+        ),
+        "slide_index": slide_index,
+    }
+    if with_targets:
+        sample["targets"] = task.targets(adata, cell_indices)
+    adata.file.close()
+    return sample
+
+
+class H5ADHilbertDataset(Dataset):
     """Deterministic, exhaustive Hilbert patches over one or more slides."""
 
     def __init__(
@@ -142,42 +181,33 @@ class H5ADPatchDataset(Dataset):
 
     def __getitem__(self, index):
         slide_index, cell_indices = self.patches[index]
-        slide = self.slides[slide_index]
-        adata = sc.read_h5ad(slide.path, backed="r")
-        expression = _dense_rows(adata.X, cell_indices)
-        selected_indices, selected_values = select_topk_genes(
-            expression, self.max_len
+        return _build_patch_sample(
+            self.slides[slide_index],
+            slide_index,
+            cell_indices,
+            self.task,
+            self.max_len,
+            with_targets=self.with_targets,
         )
-        gene_ids, values, offsets = pack_gene_inputs(
-            slide.gene_ids, selected_indices, selected_values
-        )
-        sample = {
-            "model_batch": {
-                "gene_ids": torch.from_numpy(gene_ids),
-                "values": torch.from_numpy(values),
-                "gene_offsets": torch.from_numpy(offsets),
-                "coordinates": torch.from_numpy(
-                    slide.coordinates[cell_indices]
-                ).unsqueeze(0),
-                "organ_id": torch.tensor([slide.organ_id], dtype=torch.long),
-                "platform_id": torch.tensor(
-                    [slide.platform_id], dtype=torch.long
-                ),
-            },
-            "cell_indices": torch.from_numpy(
-                cell_indices.astype(np.int64, copy=False)
-            ),
-            "slide_index": slide_index,
-        }
-        if self.with_targets:
-            sample["targets"] = self.task.targets(
-                adata, cell_indices
-            ).unsqueeze(0)
-        adata.file.close()
-        return sample
 
 
-def collate_single(samples):
+def collate_finetune(samples):
+    """Collate one Hilbert-ordered FOV chunk for encoder finetuning."""
     if len(samples) != 1:
-        raise ValueError("finetune uses batch_size=1 for variable-size patches")
-    return samples[0]
+        raise ValueError("finetune requires a local FOV batch size of 1")
+    sample = samples[0]
+    batch = {
+        "model_batch": {
+            "gene_ids": sample["gene_ids"],
+            "values": sample["values"],
+            "gene_offsets": sample["gene_offsets"],
+            "coordinates": sample["coordinates"].unsqueeze(0),
+            "organ_id": sample["organ_id"].unsqueeze(0),
+            "platform_id": sample["platform_id"].unsqueeze(0),
+        },
+        "cell_indices": sample["cell_indices"].unsqueeze(0),
+        "slide_index": torch.tensor([sample["slide_index"]]),
+    }
+    if "targets" in sample:
+        batch["targets"] = sample["targets"].unsqueeze(0)
+    return batch

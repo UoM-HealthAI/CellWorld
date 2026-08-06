@@ -125,7 +125,29 @@ python -m finetune \
 ```
 
 The available tasks are `annotation`, `region_prediction`, and
-`niche_prediction`. Tuning modes are `head_only`, `last_k`, and `full`.
+`niche_prediction`. Tuning modes are `head_only` and `full`. The default
+paper protocol finetunes the full encoder with a linear head. Training uses
+complete FOVs when they fit within `patch_size`, and deterministic,
+non-overlapping Hilbert chunks for larger FOVs. Validation is always
+deterministic and exhaustive.
+
+Multi-GPU finetuning is launched with `torchrun`:
+
+```bash
+torchrun --standalone --nproc_per_node=4 -m finetune \
+  --config finetune/configs/cellworld.yaml \
+  --pretrained-ckpt /path/to/pretrained/checkpoint.pt \
+  --data-path /path/to/downstream/data \
+  --dataset-name cosmx_liver_normal \
+  --task annotation \
+  --gradient-accumulation-steps 2
+```
+
+DDP loss scaling weights every cell equally across ranks and accumulation
+steps, even when FOVs contain different numbers of cells. The local FOV batch
+size is 1. The example above therefore has
+a global FOV batch size of `4 GPUs × 2 accumulation steps = 8`.
+
 Finetuned checkpoints are self-contained and can be used on a single h5ad:
 
 ```bash
@@ -160,3 +182,19 @@ engines.py     DDP training, validation, checkpointing, and resume
 train.py       Python entry point
 train.sh       Local torchrun launcher
 ```
+
+## Development
+
+Install the development dependencies and run the test suite:
+
+```bash
+python -m pip install -e '.[dev]'
+pytest
+```
+
+See `CONTRIBUTING.md` for contribution guidelines and `CITATION.cff` for the
+machine-readable software citation.
+
+## License
+
+CellWorld is released under the MIT License. See `LICENSE` for details.

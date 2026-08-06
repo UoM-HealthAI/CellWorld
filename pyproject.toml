@@ -5,7 +5,26 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cellworld"
 version = "0.0.1"
+description = "A joint-embedding predictive architecture for spatial transcriptomics"
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.10"
+authors = [
+  {name = "Haiping Liu"},
+]
+keywords = [
+  "spatial-transcriptomics",
+  "self-supervised-learning",
+  "jepa",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
 dependencies = [
   "torch>=2.5",
   "numpy",
@@ -24,6 +43,13 @@ finetune = [
   "scanpy",
   "hilbertcurve",
 ]
+dev = [
+  "pytest>=8",
+]
+
+[project.urls]
+Repository = "https://github.com/Haiping-Liu/cellworld"
+Issues = "https://github.com/Haiping-Liu/cellworld/issues"
 
 [tool.setuptools.packages.find]
 include = ["data*", "masking*", "model*", "probe*", "finetune*"]
@@ -32,3 +58,7 @@ include = ["data*", "masking*", "model*", "probe*", "finetune*"]
 data = ["*.json"]
 probe = ["configs/*.yaml"]
 finetune = ["configs/*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

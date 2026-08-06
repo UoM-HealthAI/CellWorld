@@ -5,7 +5,7 @@ import yaml
 
 
 TASKS = {"annotation", "region_prediction", "niche_prediction"}
-TUNING_MODES = {"head_only", "last_k", "full"}
+TUNING_MODES = {"head_only", "full"}
 HEAD_TYPES = {"linear", "mlp"}
 
 
@@ -22,9 +22,8 @@ class FinetuneConfig:
     patch_size: int = 4096
     radius_idx: int = 3
 
-    tuning_mode: str = "last_k"
-    last_k: int = 2
-    head_type: str = "mlp"
+    tuning_mode: str = "full"
+    head_type: str = "linear"
     hidden_dim: int = 256
     dropout: float = 0.1
 
@@ -52,8 +51,6 @@ class FinetuneConfig:
             raise ValueError(f"unknown head_type: {self.head_type}")
         if self.precision not in {"fp32", "bf16"}:
             raise ValueError(f"unknown precision: {self.precision}")
-        if self.tuning_mode == "last_k" and self.last_k < 1:
-            raise ValueError("last_k must be positive")
         if self.patch_size < 1:
             raise ValueError("patch_size must be positive")
         if self.gradient_accumulation_steps < 1:

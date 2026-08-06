@@ -1,7 +1,7 @@
 import argparse
 
 from finetune.config import HEAD_TYPES, TASKS, TUNING_MODES, load_config
-from finetune.trainer import train
+from finetune.trainer import is_main_process, train
 
 
 def main():
@@ -14,7 +14,6 @@ def main():
     parser.add_argument("--task", choices=TASKS)
     parser.add_argument("--output-dir")
     parser.add_argument("--tuning-mode", choices=TUNING_MODES)
-    parser.add_argument("--last-k", type=int)
     parser.add_argument("--head-type", choices=HEAD_TYPES)
     parser.add_argument("--hidden-dim", type=int)
     parser.add_argument("--dropout", type=float)
@@ -37,7 +36,8 @@ def main():
         if name != "config" and value is not None
     }
     best_path = train(load_config(args.config, **overrides))
-    print(f"best checkpoint: {best_path}")
+    if is_main_process():
+        print(f"best checkpoint: {best_path}")
 
 
 if __name__ == "__main__":

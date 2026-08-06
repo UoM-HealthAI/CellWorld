@@ -1,19 +1,23 @@
 import json
 import math
+import os
+from contextlib import nullcontext
 from itertools import islice
 from pathlib import Path
 
 import numpy as np
 import torch
+import torch.distributed as dist
+from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, DistributedSampler
 
 from data.tokenizer import Tokenizer
 from finetune.checkpoint import save_finetuned_checkpoint
 from finetune.data import (
-    H5ADPatchDataset,
-    collate_single,
+    H5ADHilbertDataset,
+    collate_finetune,
     h5ad_paths,
     resolve_dataset_root,
 )
@@ -26,6 +30,55 @@ def _move_batch(batch, device):
     return {key: value.to(device) for key, value in batch.items()}
 
 
+def is_distributed():
+    return dist.is_available() and dist.is_initialized()
+
+
+def is_main_process():
+    if is_distributed():
+        return dist.get_rank() == 0
+    rank = os.environ.get("RANK", os.environ.get("SLURM_PROCID", "0"))
+    return int(rank) == 0
+
+
+def _setup_device(device_name):
+    if "WORLD_SIZE" not in os.environ and "SLURM_NTASKS" in os.environ:
+        os.environ["LOCAL_RANK"] = os.environ["SLURM_LOCALID"]
+        os.environ["RANK"] = os.environ["SLURM_PROCID"]
+        os.environ["WORLD_SIZE"] = os.environ["SLURM_NTASKS"]
+
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
+    if world_size == 1:
+        return torch.device(device_name)
+
+    local_rank = int(os.environ["LOCAL_RANK"])
+    requested_device = torch.device(device_name)
+    if requested_device.type == "cuda":
+        torch.cuda.set_device(local_rank)
+        device = torch.device("cuda", local_rank)
+        backend = "nccl"
+    else:
+        device = requested_device
+        backend = "gloo"
+    dist.init_process_group(backend)
+    return device
+
+
+def _bare_model(model):
+    return model.module if isinstance(model, DDP) else model
+
+
+def _mean_train_loss(loss_sum, cell_count, device):
+    totals = torch.tensor(
+        [loss_sum, cell_count],
+        dtype=torch.float64,
+        device=device,
+    )
+    if is_distributed():
+        dist.all_reduce(totals)
+    return (totals[0] / totals[1]).item()
+
+
 def _windows(loader, size):
     iterator = iter(loader)
     while True:
@@ -33,6 +86,26 @@ def _windows(loader, size):
         if not window:
             return
         yield window
+
+
+def _window_cell_count(samples, device):
+    local_cell_count = sum(
+        sample["targets"].shape[0] * sample["targets"].shape[1]
+        for sample in samples
+    )
+    global_cell_count = torch.tensor(
+        local_cell_count,
+        dtype=torch.float32,
+        device=device,
+    )
+    if is_distributed():
+        dist.all_reduce(global_cell_count)
+    return global_cell_count
+
+
+def _loss_scale(num_cells, global_cell_count, world_size=1):
+    """Undo DDP's rank averaging while weighting every cell equally."""
+    return num_cells * world_size / global_cell_count
 
 
 @torch.no_grad()
@@ -55,11 +128,11 @@ def evaluate(model, loader, task, device, amp_dtype):
 
 def train(config):
     config.validate()
+    device = _setup_device(config.device)
     np.random.seed(config.seed)
     torch.default_generator.manual_seed(config.seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed(config.seed)
-    device = torch.device(config.device)
     tokenizer = Tokenizer()
 
     data_root = resolve_dataset_root(
@@ -89,10 +162,14 @@ def train(config):
     model, architecture = CellWorldFinetuneModel.from_pretrained_checkpoint(
         config.pretrained_ckpt, head
     )
-    model.configure_tuning(config.tuning_mode, config.last_k)
+    model.configure_tuning(config.tuning_mode)
     model.to(device)
+    if is_distributed():
+        device_ids = [device.index] if device.type == "cuda" else None
+        model = DDP(model, device_ids=device_ids)
+    bare_model = _bare_model(model)
 
-    train_dataset = H5ADPatchDataset(
+    train_dataset = H5ADHilbertDataset(
         train_paths,
         tokenizer,
         task,
@@ -101,7 +178,7 @@ def train(config):
         spatial_key=config.spatial_key,
         with_targets=True,
     )
-    val_dataset = H5ADPatchDataset(
+    val_dataset = H5ADHilbertDataset(
         val_paths,
         tokenizer,
         task,
@@ -110,14 +187,20 @@ def train(config):
         spatial_key=config.spatial_key,
         with_targets=True,
     )
+    train_sampler = (
+        DistributedSampler(train_dataset, shuffle=True, drop_last=False)
+        if is_distributed()
+        else None
+    )
     generator = torch.Generator().manual_seed(config.seed)
     train_loader = DataLoader(
         train_dataset,
         batch_size=1,
-        shuffle=True,
+        shuffle=train_sampler is None,
+        sampler=train_sampler,
         generator=generator,
         num_workers=config.num_workers,
-        collate_fn=collate_single,
+        collate_fn=collate_finetune,
         pin_memory=device.type == "cuda",
     )
     val_loader = DataLoader(
@@ -125,12 +208,12 @@ def train(config):
         batch_size=1,
         shuffle=False,
         num_workers=config.num_workers,
-        collate_fn=collate_single,
+        collate_fn=collate_finetune,
         pin_memory=device.type == "cuda",
     )
 
     optimizer = AdamW(
-        model.parameter_groups(config.encoder_lr, config.head_lr),
+        bare_model.parameter_groups(config.encoder_lr, config.head_lr),
         weight_decay=config.weight_decay,
     )
     steps_per_epoch = math.ceil(
@@ -152,10 +235,14 @@ def train(config):
         / config.dataset_name
         / f"seed{config.seed}"
     )
-    output_dir.mkdir(parents=True, exist_ok=True)
+    if is_main_process():
+        output_dir.mkdir(parents=True, exist_ok=True)
+    if is_distributed():
+        dist.barrier()
     best_path = output_dir / "best.pt"
     history_path = output_dir / "history.jsonl"
-    history_path.write_text("")
+    if is_main_process():
+        history_path.write_text("")
     best_metric = None
     bad_epochs = 0
     better = (
@@ -165,6 +252,8 @@ def train(config):
     )
 
     for epoch in range(config.max_epochs):
+        if train_sampler is not None:
+            train_sampler.set_epoch(epoch)
         model.train()
         train_loss_sum = 0.0
         train_cells = 0
@@ -172,21 +261,33 @@ def train(config):
             train_loader, config.gradient_accumulation_steps
         ):
             optimizer.zero_grad(set_to_none=True)
-            window_cells = sum(
-                sample["targets"].shape[1] for sample in window
-            )
-            for sample in window:
+            global_cell_count = _window_cell_count(window, device)
+            for sample_index, sample in enumerate(window):
                 model_batch = _move_batch(sample["model_batch"], device)
                 targets = sample["targets"].to(device).flatten(0, 1)
-                with torch.autocast(
-                    device_type=device.type,
-                    dtype=amp_dtype,
-                    enabled=amp_dtype != torch.float32,
-                ):
-                    raw_outputs = model(model_batch).flatten(0, 1)
-                    loss = task.loss(raw_outputs, targets)
-                    scaled_loss = loss * len(targets) / window_cells
-                scaled_loss.backward()
+                window_complete = sample_index + 1 == len(window)
+                sync_context = nullcontext()
+                if isinstance(model, DDP) and not window_complete:
+                    sync_context = model.no_sync()
+                with sync_context:
+                    with torch.autocast(
+                        device_type=device.type,
+                        dtype=amp_dtype,
+                        enabled=amp_dtype != torch.float32,
+                    ):
+                        raw_outputs = model(model_batch).flatten(0, 1)
+                        loss = task.loss(raw_outputs, targets)
+                        world_size = (
+                            dist.get_world_size()
+                            if is_distributed()
+                            else 1
+                        )
+                        scaled_loss = loss * _loss_scale(
+                            len(targets),
+                            global_cell_count,
+                            world_size,
+                        )
+                    scaled_loss.backward()
                 train_loss_sum += loss.detach().item() * len(targets)
                 train_cells += len(targets)
             optimizer.step()
@@ -195,36 +296,64 @@ def train(config):
         metrics = evaluate(model, val_loader, task, device, amp_dtype)
         record = {
             "epoch": epoch,
-            "train_loss": train_loss_sum / train_cells,
+            "train_loss": _mean_train_loss(
+                train_loss_sum,
+                train_cells,
+                device,
+            ),
             **{f"val_{key}": value for key, value in metrics.items()},
         }
-        with history_path.open("a") as history_file:
-            history_file.write(json.dumps(record) + "\n")
-        print(json.dumps(record), flush=True)
+        if is_main_process():
+            with history_path.open("a") as history_file:
+                history_file.write(json.dumps(record) + "\n")
+            print(json.dumps(record), flush=True)
 
-        current = metrics[task.monitor]
-        if best_metric is None or better(current, best_metric):
-            best_metric = current
-            bad_epochs = 0
+        improved = False
+        should_stop = False
+        if is_main_process():
+            current = metrics[task.monitor]
+            if best_metric is None or better(current, best_metric):
+                best_metric = current
+                bad_epochs = 0
+                improved = True
+            else:
+                bad_epochs += 1
+                should_stop = bad_epochs >= config.patience
+
+        if is_distributed():
+            decision = torch.tensor(
+                [improved, should_stop],
+                dtype=torch.int64,
+                device=device,
+            )
+            dist.broadcast(decision, src=0)
+            improved = bool(decision[0].item())
+            should_stop = bool(decision[1].item())
+
+        if improved and is_main_process():
             save_finetuned_checkpoint(
                 best_path,
-                model=model,
+                model=bare_model,
                 architecture=architecture,
                 config=config,
                 task=task,
                 epoch=epoch,
                 metrics=metrics,
             )
-        else:
-            bad_epochs += 1
-            if bad_epochs >= config.patience:
-                break
+        if is_distributed():
+            dist.barrier()
+        if should_stop:
+            break
 
-    (output_dir / "summary.json").write_text(
-        json.dumps(
-            {"checkpoint": str(best_path), "best_metric": best_metric},
-            indent=2,
+    if is_main_process():
+        (output_dir / "summary.json").write_text(
+            json.dumps(
+                {"checkpoint": str(best_path), "best_metric": best_metric},
+                indent=2,
+            )
+            + "\n"
         )
-        + "\n"
-    )
+    if is_distributed():
+        dist.barrier()
+        dist.destroy_process_group()
     return best_path

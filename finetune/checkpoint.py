@@ -31,7 +31,7 @@ def save_finetuned_checkpoint(
         "architecture": architecture,
         "finetune_config": config.to_dict(),
         "task_state": task.state.to_dict(),
-        "tuning": {"mode": model.tuning_mode, "last_k": model.last_k},
+        "tuning": {"mode": model.tuning_mode},
         "best_epoch": epoch,
         "best_metrics": metrics,
     }
@@ -61,8 +61,6 @@ def load_finetuned_checkpoint(path, device):
     model = CellWorldFinetuneModel.from_architecture(
         payload["architecture"], head
     )
-    model.configure_tuning(
-        payload["tuning"]["mode"], payload["tuning"]["last_k"]
-    )
+    model.configure_tuning(payload["tuning"]["mode"])
     model.load_state_dict(payload["model"])
     return model.to(device).eval(), task, config, payload

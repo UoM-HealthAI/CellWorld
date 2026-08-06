@@ -16,7 +16,6 @@ class CellWorldFinetuneModel(nn.Module):
         self.embed_dim = pretrained_model.embed_dim
         self.head = head
         self.tuning_mode = "head_only"
-        self.last_k = 0
 
     @classmethod
     def from_pretrained_checkpoint(cls, checkpoint_path, head):
@@ -34,22 +33,13 @@ class CellWorldFinetuneModel(nn.Module):
     def from_architecture(cls, architecture, head):
         return cls(CellWorld(architecture), head)
 
-    def configure_tuning(self, mode, last_k):
+    def configure_tuning(self, mode):
         for parameter in self.parameters():
             parameter.requires_grad = False
         for parameter in self.head.parameters():
             parameter.requires_grad = True
 
-        depth = len(self.context_encoder.blocks)
-        if mode == "last_k":
-            if not 1 <= last_k <= depth:
-                raise ValueError(f"last_k must be in [1, {depth}]")
-            for block in self.context_encoder.blocks[depth - last_k :]:
-                for parameter in block.parameters():
-                    parameter.requires_grad = True
-            for parameter in self.context_encoder.norm.parameters():
-                parameter.requires_grad = True
-        elif mode == "full":
+        if mode == "full":
             for module in (
                 self.cell_encoder,
                 self.metadata,
@@ -61,7 +51,6 @@ class CellWorldFinetuneModel(nn.Module):
             raise ValueError(f"unknown tuning mode: {mode}")
 
         self.tuning_mode = mode
-        self.last_k = last_k if mode == "last_k" else 0
         self.train(self.training)
 
     def train(self, mode=True):
@@ -72,12 +61,6 @@ class CellWorldFinetuneModel(nn.Module):
             self.cell_encoder.eval()
             self.metadata.eval()
             self.context_encoder.eval()
-        elif self.tuning_mode == "last_k":
-            self.cell_encoder.eval()
-            self.metadata.eval()
-            frozen = len(self.context_encoder.blocks) - self.last_k
-            for block in self.context_encoder.blocks[:frozen]:
-                block.eval()
         return self
 
     def encode(self, batch):

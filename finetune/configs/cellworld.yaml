@@ -9,9 +9,8 @@ spatial_key: spatial
 patch_size: 4096
 radius_idx: 3
 
-tuning_mode: last_k
-last_k: 2
-head_type: mlp
+tuning_mode: full
+head_type: linear
 hidden_dim: 256
 dropout: 0.1
 
