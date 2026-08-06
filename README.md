@@ -16,6 +16,13 @@ CellWorld requires Python 3.10 or newer and PyTorch 2.5 or newer.
 python -m pip install -e .
 ```
 
+## Pretrained checkpoints
+
+The canonical small, base, large, and huge pretrained checkpoints are hosted
+in the private Hugging Face repository
+[Haiping-UoM/CellWorld](https://huggingface.co/Haiping-UoM/CellWorld).
+Access requires authorization and Hugging Face authentication.
+
 ## Data format
 
 Each slide is stored as a directory containing four files:
@@ -41,8 +48,8 @@ data/mm/
 - `gene_names.npy`: string array with shape `[num_genes]`.
 - `meta.json`: JSON object containing `organ` and `platform`.
 
-The default configurations search recursively under `data/mm/train` and
-`data/mm/val`. Other locations can be supplied with OmegaConf CLI overrides.
+Data locations are runtime inputs and are intentionally omitted from the
+model configurations. Supply them with OmegaConf CLI overrides.
 
 ## Training
 
@@ -203,15 +210,6 @@ finetune/      Supervised adaptation and h5ad inference
 engines.py     DDP training, validation, checkpointing, and resume
 train.py       Python entry point
 train.sh       Local torchrun launcher
-```
-
-## Development
-
-Install the development dependencies and run the test suite:
-
-```bash
-python -m pip install -e '.[dev]'
-pytest
 ```
 
 ## License

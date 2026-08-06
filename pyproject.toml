@@ -43,9 +43,6 @@ finetune = [
   "scanpy",
   "hilbertcurve",
 ]
-dev = [
-  "pytest>=8",
-]
 
 [project.urls]
 Repository = "https://github.com/Haiping-Liu/cellworld"
@@ -58,7 +55,3 @@ include = ["data*", "masking*", "model*", "probe*", "finetune*"]
 data = ["*.json"]
 probe = ["configs/*.yaml"]
 finetune = ["configs/*.yaml"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "-q"

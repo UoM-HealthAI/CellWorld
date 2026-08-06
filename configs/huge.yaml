@@ -1,10 +1,6 @@
 exp_name: bag-huge-lr3e-3-mse-ema999
 
 data:
-  slide_paths:
-    - data/mm/train
-  val_slide_paths:
-    - data/mm/val
   patch_size: 4096
   oversample: 2
   val_oversample: 1
