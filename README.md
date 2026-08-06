@@ -128,7 +128,7 @@ Linear probing and fine-tuning share the same `task`, `target_key`, data-path,
 dataset, spatial-key, and patch-size interface. Linear probing caches frozen
 embeddings and writes metrics without saving a model checkpoint.
 
-## Fine-tuning and inference
+## Fine-tuning
 
 Install the optional dependencies and fine-tune the encoder plus a supervised
 head:
@@ -182,7 +182,10 @@ steps, even when FOVs contain different numbers of cells. The local FOV batch
 size is 1. The example above therefore has
 a global FOV batch size of `4 GPUs × 2 accumulation steps = 8`.
 
-Fine-tuned checkpoints are self-contained and can be used on a single h5ad:
+## Inference
+
+Fine-tuned checkpoints are self-contained and can be applied to a single
+`.h5ad` file:
 
 ```bash
 python -m finetune.infer \
@@ -190,6 +193,12 @@ python -m finetune.infer \
   --input /path/to/slide.h5ad \
   --output /path/to/slide.predicted.h5ad
 ```
+
+Classification writes predicted labels to
+`adata.obs["cellworld_prediction"]` and class probabilities to
+`adata.obsm["cellworld_probabilities"]`. Scalar regression writes predictions
+to `adata.obs["cellworld_prediction"]`; vector regression writes them to
+`adata.obsm["cellworld_prediction"]`.
 
 ## Model configurations
 
