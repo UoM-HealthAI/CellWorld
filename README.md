@@ -93,21 +93,22 @@ python -m pip install -e '.[probe]'
 
 Probe data is read from `<data_path>/train/**/*.h5ad` and
 `<data_path>/val/**/*.h5ad`. The available tasks are `annotation`,
-`region_prediction`, and `niche_prediction`. Their default learning rates are
-respectively `1e-1`, `1e-2`, and `1e-3`.
+`region_prediction`, and `niche_prediction`.
 
 ```bash
 python -m probe \
-  --task annotation \
   --config probe/configs/cellworld.yaml \
-  --ckpt /path/to/checkpoint.pt \
-  --data_path /path/to/downstream/dataset \
-  --dataset_name cosmx_liver_normal
+  --pretrained-ckpt /path/to/pretrained/checkpoint.pt \
+  --data-path /path/to/downstream/data \
+  --dataset-name my_dataset \
+  --task annotation \
+  --target-key cell_type
 ```
 
-For `niche_prediction`, pass `--radius_idx N` or `--all_radii`.
-Dataset-specific label columns and niche radii are defined in
-`probe/config.py`.
+Probe and finetune share the same `task`, `target_key`, data-path, dataset,
+spatial-key, and patch-size interface. Probe caches frozen embeddings and
+trains only a linear head; finetune updates the encoder and its supervised
+head.
 
 ## Finetuning and inference
 
@@ -120,16 +121,22 @@ python -m finetune \
   --config finetune/configs/cellworld.yaml \
   --pretrained-ckpt /path/to/pretrained/checkpoint.pt \
   --data-path /path/to/downstream/data \
-  --dataset-name cosmx_liver_normal \
-  --task annotation
+  --dataset-name my_dataset \
+  --task annotation \
+  --target-key cell_type
 ```
 
 The available tasks are `annotation`, `region_prediction`, and
-`niche_prediction`. Tuning modes are `head_only` and `full`. The default
-paper protocol finetunes the full encoder with a linear head. Training uses
-complete FOVs when they fit within `patch_size`, and deterministic,
-non-overlapping Hilbert chunks for larger FOVs. Validation is always
-deterministic and exhaustive.
+`niche_prediction`. Finetuning always updates the full encoder and supervised
+head; frozen-encoder evaluation belongs in `probe/`. The default head is
+linear. Training uses complete FOVs when they fit within `patch_size`, and
+deterministic, non-overlapping Hilbert chunks for larger FOVs. Validation is
+always deterministic and exhaustive.
+
+`target_key` names the supervised target supplied by the user. Annotation and
+region prediction read it from `adata.obs`; niche prediction reads a
+precomputed composition matrix from `adata.obsm`. Niche radius selection and
+target construction happen upstream and are not finetuning hyperparameters.
 
 The earlier overlapping KNN sampler is also available without changing the
 training loop. Select it in the finetuning config when an experiment needs
@@ -152,8 +159,9 @@ torchrun --standalone --nproc_per_node=4 -m finetune \
   --config finetune/configs/cellworld.yaml \
   --pretrained-ckpt /path/to/pretrained/checkpoint.pt \
   --data-path /path/to/downstream/data \
-  --dataset-name cosmx_liver_normal \
+  --dataset-name my_dataset \
   --task annotation \
+  --target-key cell_type \
   --gradient-accumulation-steps 2
 ```
 
@@ -166,7 +174,7 @@ Finetuned checkpoints are self-contained and can be used on a single h5ad:
 
 ```bash
 python -m finetune.infer \
-  --ckpt output/finetune/annotation/cosmx_liver_normal/seed42/best.pt \
+  --ckpt output/finetune/annotation/my_dataset/seed42/best.pt \
   --input /path/to/slide.h5ad \
   --output /path/to/slide.predicted.h5ad
 ```

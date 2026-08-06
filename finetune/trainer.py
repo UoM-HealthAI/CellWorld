@@ -141,7 +141,10 @@ def train(config):
     train_paths = h5ad_paths(data_root / "train")
     val_paths = h5ad_paths(data_root / "val")
     task = build_task(
-        config.task, config.dataset_name, train_paths, config.radius_idx
+        config.task,
+        config.dataset_name,
+        train_paths,
+        config.target_key,
     )
 
     pretrained = torch.load(
@@ -162,7 +165,6 @@ def train(config):
     model, architecture = CellWorldFinetuneModel.from_pretrained_checkpoint(
         config.pretrained_ckpt, head
     )
-    model.configure_tuning(config.tuning_mode)
     model.to(device)
     if is_distributed():
         device_ids = [device.index] if device.type == "cuda" else None

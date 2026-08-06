@@ -15,7 +15,6 @@ class CellWorldFinetuneModel(nn.Module):
         self.normalize_mode = pretrained_model.normalize_mode
         self.embed_dim = pretrained_model.embed_dim
         self.head = head
-        self.tuning_mode = "head_only"
 
     @classmethod
     def from_pretrained_checkpoint(cls, checkpoint_path, head):
@@ -32,36 +31,6 @@ class CellWorldFinetuneModel(nn.Module):
     @classmethod
     def from_architecture(cls, architecture, head):
         return cls(CellWorld(architecture), head)
-
-    def configure_tuning(self, mode):
-        for parameter in self.parameters():
-            parameter.requires_grad = False
-        for parameter in self.head.parameters():
-            parameter.requires_grad = True
-
-        if mode == "full":
-            for module in (
-                self.cell_encoder,
-                self.metadata,
-                self.context_encoder,
-            ):
-                for parameter in module.parameters():
-                    parameter.requires_grad = True
-        elif mode != "head_only":
-            raise ValueError(f"unknown tuning mode: {mode}")
-
-        self.tuning_mode = mode
-        self.train(self.training)
-
-    def train(self, mode=True):
-        super().train(mode)
-        if not mode:
-            return self
-        if self.tuning_mode == "head_only":
-            self.cell_encoder.eval()
-            self.metadata.eval()
-            self.context_encoder.eval()
-        return self
 
     def encode(self, batch):
         batch_size, num_cells = batch["coordinates"].shape[:2]
@@ -84,19 +53,12 @@ class CellWorldFinetuneModel(nn.Module):
         encoder_parameters = [
             parameter
             for name, parameter in self.named_parameters()
-            if parameter.requires_grad and not name.startswith("head.")
+            if not name.startswith("head.")
         ]
-        groups = []
-        if encoder_parameters:
-            groups.append({"params": encoder_parameters, "lr": encoder_lr})
-        groups.append(
+        return [
+            {"params": encoder_parameters, "lr": encoder_lr},
             {
-                "params": [
-                    parameter
-                    for parameter in self.head.parameters()
-                    if parameter.requires_grad
-                ],
+                "params": list(self.head.parameters()),
                 "lr": head_lr,
-            }
-        )
-        return groups
+            },
+        ]

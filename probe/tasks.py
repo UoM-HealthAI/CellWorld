@@ -3,19 +3,18 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from probe.config import DATASET_CONFIG, PROJECT_ROOT
-from probe.embed import embed_splits
-from probe.fit import fit_probe, seed_probe
+from probe.config import PROJECT_ROOT
+from probe.data import embed_splits
 from probe.io import append_csv_row
 from probe.metrics import accuracy, macro_f1, mae, mse, pcc
-from probe.models import AnnotationProbe, NicheProbe
-from probe.tools import center_grouped_mae, extract_niche_labels
+from probe.model import AnnotationProbe, NicheProbe
+from probe.trainer import fit_probe, seed_probe
 
 
-def _output_dir(cfg, task_name):
+def _output_dir(config, task_name):
     base = (
-        Path(cfg.output_dir)
-        if cfg.output_dir
+        Path(config.output_dir)
+        if config.output_dir
         else PROJECT_ROOT / "output" / "probe"
     )
     path = base / task_name
@@ -23,22 +22,22 @@ def _output_dir(cfg, task_name):
     return path
 
 
-def _run_categorical(cfg, label_key, task_name):
-    label_column = DATASET_CONFIG[cfg.dataset_name].get(label_key)
-    if not label_column:
-        raise KeyError(
-            f"dataset {cfg.dataset_name!r} does not define {label_key}"
-        )
-    train_features, val_features, train_adatas, val_adatas, d_model = (
-        embed_splits(cfg)
+def _categorical_values(adatas, target_key):
+    return np.concatenate(
+        [
+            np.asarray(adata.obs[target_key]).astype(str)
+            for adata in adatas
+        ]
     )
-    train_values = np.concatenate(
-        [np.asarray(adata.obs[label_column]).astype(str) for adata in train_adatas]
+
+
+def _run_categorical(config, task_name):
+    train_features, val_features, train_adatas, val_adatas, embed_dim = (
+        embed_splits(config)
     )
-    val_values = np.concatenate(
-        [np.asarray(adata.obs[label_column]).astype(str) for adata in val_adatas]
-    )
-    classes = sorted(set(train_values) | set(val_values))
+    train_values = _categorical_values(train_adatas, config.target_key)
+    val_values = _categorical_values(val_adatas, config.target_key)
+    classes = sorted(set(train_values))
     class_ids = {value: index for index, value in enumerate(classes)}
     train_labels = torch.tensor(
         [class_ids[value] for value in train_values],
@@ -51,8 +50,8 @@ def _run_categorical(cfg, label_key, task_name):
         device=val_features.device,
     )
 
-    seed_probe(cfg.seed)
-    model = AnnotationProbe(d_model, len(classes))
+    seed_probe(config.seed)
+    model = AnnotationProbe(embed_dim, len(classes))
 
     def evaluate(current_model, features, labels):
         logits = current_model(features)
@@ -67,123 +66,99 @@ def _run_categorical(cfg, label_key, task_name):
         train_labels,
         val_features,
         val_labels,
-        lr=cfg.lr,
-        weight_decay=cfg.weight_decay,
-        batch_size=cfg.batch_size,
-        max_epochs=cfg.max_epochs,
-        patience=cfg.patience,
-        seed=cfg.seed,
+        lr=config.lr,
+        weight_decay=config.weight_decay,
+        batch_size=config.batch_size,
+        max_epochs=config.max_epochs,
+        patience=config.patience,
+        seed=config.seed,
         evaluate=evaluate,
         monitor="f1",
         mode="max",
     )
-    csv_path = _output_dir(cfg, task_name) / f"{cfg.dataset_name}.csv"
     append_csv_row(
-        csv_path,
-        ["dataset", "mode", "seed", "acc", "f1"],
+        _output_dir(config, task_name) / f"{config.dataset_name}.csv",
+        ["dataset", "target_key", "mode", "seed", "acc", "f1"],
         [
-            cfg.dataset_name,
+            config.dataset_name,
+            config.target_key,
             "probe",
-            cfg.seed,
+            config.seed,
             f"{best['acc']:.4f}",
             f"{best['f1']:.4f}",
         ],
     )
 
 
-def run_annotation(cfg, **_):
+def run_annotation(config):
     """Cell-type annotation with a frozen encoder and linear head."""
-    _run_categorical(cfg, "label_col", "annotation")
+    _run_categorical(config, "annotation")
 
 
-def run_region_prediction(cfg, **_):
-    """Region annotation with a frozen encoder and linear head."""
-    _run_categorical(cfg, "region_col", "region_prediction")
+def run_region_prediction(config):
+    """Region prediction with a frozen encoder and linear head."""
+    _run_categorical(config, "region_prediction")
 
 
-def run_niche_prediction(cfg, radius_idx=0, all_radii=False):
-    train_features, val_features, train_adatas, val_adatas, d_model = (
-        embed_splits(cfg)
+def _niche_targets(adatas, target_key):
+    targets = []
+    for adata in adatas:
+        counts = adata.obsm[target_key]
+        if hasattr(counts, "toarray"):
+            counts = counts.toarray()
+        counts = np.asarray(counts, dtype=np.float32)
+        row_sums = counts.sum(axis=1, keepdims=True)
+        targets.append(counts / np.where(row_sums == 0, 1.0, row_sums))
+    return np.concatenate(targets)
+
+
+def run_niche_prediction(config):
+    train_features, val_features, train_adatas, val_adatas, embed_dim = (
+        embed_splits(config)
     )
-    radii = DATASET_CONFIG[cfg.dataset_name]["niche_radii"]
-    radius_indices = range(len(radii)) if all_radii else [radius_idx]
-    output_dir = _output_dir(cfg, "niche_prediction")
+    train_targets = _niche_targets(train_adatas, config.target_key)
+    val_targets = _niche_targets(val_adatas, config.target_key)
+    train_labels = torch.from_numpy(train_targets).to(train_features.device)
+    val_labels = torch.from_numpy(val_targets).to(val_features.device)
 
-    for index in radius_indices:
-        radius = radii[index]
-        train_targets, _ = extract_niche_labels(
-            train_adatas, f"X_niche_{index}"
-        )
-        val_targets, center_types = extract_niche_labels(
-            val_adatas, f"X_niche_{index}"
-        )
-        train_labels = torch.from_numpy(train_targets).to(train_features.device)
-        val_labels = torch.from_numpy(val_targets).to(val_features.device)
+    seed_probe(config.seed)
+    model = NicheProbe(embed_dim, train_targets.shape[1])
 
-        seed_probe(cfg.seed)
-        model = NicheProbe(d_model, train_targets.shape[1])
+    def evaluate(current_model, features, labels):
+        predictions = current_model(features)
+        return {
+            "mse": mse(predictions, labels),
+            "mae": mae(predictions, labels),
+            "pcc": pcc(predictions, labels),
+        }, {}
 
-        def evaluate(current_model, features, labels):
-            predictions = current_model(features)
-            return (
-                {
-                    "mse": mse(predictions, labels),
-                    "mae": mae(predictions, labels),
-                    "pcc": pcc(predictions, labels),
-                },
-                {"predictions": predictions.detach().cpu().numpy()},
-            )
-
-        best, extras = fit_probe(
-            model,
-            train_features,
-            train_labels,
-            val_features,
-            val_labels,
-            lr=cfg.lr,
-            weight_decay=cfg.weight_decay,
-            batch_size=cfg.batch_size,
-            max_epochs=cfg.max_epochs,
-            patience=cfg.patience,
-            seed=cfg.seed,
-            evaluate=evaluate,
-            monitor="mse",
-            mode="min",
-        )
-        base_row = [
-            cfg.dataset_name,
+    best, _ = fit_probe(
+        model,
+        train_features,
+        train_labels,
+        val_features,
+        val_labels,
+        lr=config.lr,
+        weight_decay=config.weight_decay,
+        batch_size=config.batch_size,
+        max_epochs=config.max_epochs,
+        patience=config.patience,
+        seed=config.seed,
+        evaluate=evaluate,
+        monitor="mse",
+        mode="min",
+    )
+    append_csv_row(
+        _output_dir(config, "niche_prediction")
+        / f"{config.dataset_name}.csv",
+        ["dataset", "target_key", "mode", "seed", "mse", "mae", "pcc"],
+        [
+            config.dataset_name,
+            config.target_key,
             "probe",
-            index,
-            f"{radius:.4f}",
-            cfg.seed,
-        ]
-        append_csv_row(
-            output_dir / f"{cfg.dataset_name}.csv",
-            [
-                "dataset",
-                "mode",
-                "radius_idx",
-                "radius",
-                "seed",
-                "mse",
-                "mae",
-                "pcc",
-            ],
-            base_row
-            + [
-                f"{best['mse']:.6f}",
-                f"{best['mae']:.6f}",
-                f"{best['pcc']:.4f}",
-            ],
-        )
-
-        grouped = center_grouped_mae(
-            extras["predictions"], val_targets, center_types
-        )
-        center_names = sorted(grouped)
-        append_csv_row(
-            output_dir / f"{cfg.dataset_name}_center_mae.csv",
-            ["dataset", "mode", "radius_idx", "radius", "seed"]
-            + center_names,
-            base_row + [f"{grouped[name]:.6f}" for name in center_names],
-        )
+            config.seed,
+            f"{best['mse']:.6f}",
+            f"{best['mae']:.6f}",
+            f"{best['pcc']:.4f}",
+        ],
+    )

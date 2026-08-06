@@ -1,6 +1,20 @@
-ckpt: /path/to/checkpoint.pt
-data_path: /path/to/downstream/dataset
+pretrained_ckpt: /path/to/pretrained/checkpoint.pt
+data_path: /path/to/downstream/data
+data_variant: hvg
+dataset_name: my_dataset
+task: annotation
+target_key: cell_type
 output_dir: output/probe
+
+spatial_key: spatial
 embedding_cache_dir: output/probe_cache
 patch_size: 4096
+
+lr: 1.0e-3
+weight_decay: 1.0e-4
+batch_size: 64
+max_epochs: 50
+patience: 10
+
 device: cuda
+seed: 42

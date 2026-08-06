@@ -17,7 +17,7 @@ class AnnotationProbe(nn.Module):
 class NicheProbe(nn.Module):
     def __init__(self, d_model, n_cell_types):
         super().__init__()
-        self.linear = nn.Linear(d_model, n_cell_types, bias=False)
+        self.linear = nn.Linear(d_model, n_cell_types)
 
     def forward(self, features):
         scores = F.softplus(self.linear(features)) + 1e-8

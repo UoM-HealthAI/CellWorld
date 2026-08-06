@@ -1,17 +1,16 @@
 pretrained_ckpt: /path/to/pretrained/checkpoint.pt
 data_path: /path/to/downstream/data
 data_variant: hvg
-dataset_name: cosmx_liver_normal
+dataset_name: my_dataset
 task: annotation
+target_key: cell_type
 output_dir: output/finetune
 
 spatial_key: spatial
 train_sampling: hilbert
 train_sampling_options: {}
 patch_size: 4096
-radius_idx: 3
 
-tuning_mode: full
 head_type: linear
 hidden_dim: 256
 dropout: 0.1

@@ -4,7 +4,6 @@ from finetune.config import (
     HEAD_TYPES,
     TASKS,
     TRAIN_SAMPLING_MODES,
-    TUNING_MODES,
     load_config,
 )
 from finetune.trainer import is_main_process, train
@@ -18,8 +17,9 @@ def main():
     parser.add_argument("--data-variant")
     parser.add_argument("--dataset-name")
     parser.add_argument("--task", choices=TASKS)
+    parser.add_argument("--target-key")
     parser.add_argument("--output-dir")
-    parser.add_argument("--tuning-mode", choices=TUNING_MODES)
+    parser.add_argument("--spatial-key")
     parser.add_argument("--head-type", choices=HEAD_TYPES)
     parser.add_argument("--hidden-dim", type=int)
     parser.add_argument("--dropout", type=float)
@@ -31,7 +31,6 @@ def main():
     parser.add_argument("--gradient-accumulation-steps", type=int)
     parser.add_argument("--train-sampling", choices=TRAIN_SAMPLING_MODES)
     parser.add_argument("--patch-size", type=int)
-    parser.add_argument("--radius-idx", type=int)
     parser.add_argument("--device")
     parser.add_argument("--precision", choices=["fp32", "bf16"])
     parser.add_argument("--num-workers", type=int)

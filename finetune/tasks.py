@@ -6,7 +6,6 @@ import torch
 import torch.nn.functional as F
 
 from finetune.metrics import accuracy, macro_f1, mae, mse, pcc
-from probe.config import DATASET_CONFIG
 
 
 @dataclass(frozen=True)
@@ -14,9 +13,7 @@ class TaskState:
     name: str
     dataset_name: str
     output_names: tuple[str, ...]
-    label_col: str | None = None
-    niche_key: str | None = None
-    radius: float | None = None
+    target_key: str
 
     def to_dict(self):
         values = asdict(self)
@@ -68,18 +65,18 @@ def _read_labels(paths, column):
 
 class CategoricalTask(FinetuneTask):
     @classmethod
-    def from_dataset(cls, name, dataset_name, paths, label_col):
+    def from_dataset(cls, name, dataset_name, paths, target_key):
         return cls(
             TaskState(
                 name=name,
                 dataset_name=dataset_name,
-                output_names=_read_labels(paths, label_col),
-                label_col=label_col,
+                output_names=_read_labels(paths, target_key),
+                target_key=target_key,
             )
         )
 
     def targets(self, adata, indices):
-        labels = np.asarray(adata.obs[self.state.label_col]).astype(str)
+        labels = np.asarray(adata.obs[self.state.target_key]).astype(str)
         class_ids = {
             label: index for index, label in enumerate(self.state.output_names)
         }
@@ -119,11 +116,13 @@ class NichePredictionTask(FinetuneTask):
     monitor_mode = "min"
 
     @classmethod
-    def from_dataset(cls, dataset_name, path, radius_idx, radius):
+    def from_dataset(cls, dataset_name, path, target_key):
         adata = sc.read_h5ad(path, backed="r")
-        niche_key = f"X_niche_{radius_idx}"
-        output_dim = adata.obsm[niche_key].shape[1]
-        names = list(adata.uns.get("niche_info", {}).get("columns", []))
+        targets = adata.obsm[target_key]
+        output_dim = targets.shape[1]
+        names = list(getattr(targets, "columns", []))
+        if not names:
+            names = list(adata.uns.get("niche_info", {}).get("columns", []))
         adata.file.close()
         if not names:
             names = [f"cell_type_{index}" for index in range(output_dim)]
@@ -132,13 +131,12 @@ class NichePredictionTask(FinetuneTask):
                 name="niche_prediction",
                 dataset_name=dataset_name,
                 output_names=tuple(names),
-                niche_key=niche_key,
-                radius=radius,
+                target_key=target_key,
             )
         )
 
     def targets(self, adata, indices):
-        counts = adata.obsm[self.state.niche_key][indices]
+        counts = adata.obsm[self.state.target_key][indices]
         if hasattr(counts, "toarray"):
             counts = counts.toarray()
         counts = np.asarray(counts, dtype=np.float32)
@@ -167,25 +165,23 @@ class NichePredictionTask(FinetuneTask):
         adata.uns["cellworld_niche_prediction_cell_types"] = list(
             self.state.output_names
         )
-        adata.uns["cellworld_niche_prediction_radius"] = self.state.radius
+        adata.uns["cellworld_niche_prediction_target_key"] = (
+            self.state.target_key
+        )
 
 
-def build_task(name, dataset_name, train_paths, radius_idx):
-    dataset = DATASET_CONFIG[dataset_name]
+def build_task(name, dataset_name, train_paths, target_key):
     if name == "annotation":
         return CategoricalTask.from_dataset(
-            name, dataset_name, train_paths, dataset["label_col"]
+            name, dataset_name, train_paths, target_key
         )
     if name == "region_prediction":
-        if dataset["region_col"] is None:
-            raise ValueError(f"dataset {dataset_name} has no region labels")
         return CategoricalTask.from_dataset(
-            name, dataset_name, train_paths, dataset["region_col"]
+            name, dataset_name, train_paths, target_key
         )
     if name == "niche_prediction":
-        radii = dataset["niche_radii"]
         return NichePredictionTask.from_dataset(
-            dataset_name, train_paths[0], radius_idx, radii[radius_idx]
+            dataset_name, train_paths[0], target_key
         )
     raise ValueError(f"unknown task: {name}")
 

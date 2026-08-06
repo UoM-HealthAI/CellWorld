@@ -18,7 +18,7 @@ from model.cellworld import CellWorld
 from probe.config import PROJECT_ROOT
 
 
-EMBEDDING_CACHE_VERSION = 1
+EMBEDDING_CACHE_VERSION = 2
 
 
 def hilbert_order(coords: np.ndarray, grid_size: int = 512) -> np.ndarray:
@@ -50,11 +50,36 @@ def hilbert_order(coords: np.ndarray, grid_size: int = 512) -> np.ndarray:
     return np.argsort(distances, kind="mergesort")
 
 
+def normalize_coordinates(coordinates):
+    coordinates = np.asarray(coordinates, dtype=np.float32).copy()
+    coordinates -= coordinates.min(axis=0, keepdims=True)
+    scale = coordinates.max()
+    if scale > 0:
+        coordinates /= scale
+    return coordinates * 100
+
+
 def _h5ad_paths(data_dir: Path) -> list[Path]:
     paths = sorted(data_dir.rglob("*.h5ad"))
     if not paths:
         raise FileNotFoundError(f"No h5ad files in {data_dir}")
     return paths
+
+
+def _resolve_dataset_root(cfg):
+    root = Path(cfg.data_path).expanduser()
+    candidates = (
+        root,
+        root / cfg.data_variant / "downstream" / cfg.dataset_name,
+        root / cfg.dataset_name,
+    )
+    for candidate in candidates:
+        if (candidate / "train").is_dir() and (candidate / "val").is_dir():
+            return candidate
+    raise FileNotFoundError(
+        f"could not resolve train/ and val/ below {root} "
+        f"for {cfg.dataset_name}"
+    )
 
 
 def _read_adatas(paths):
@@ -77,7 +102,7 @@ def _file_manifest(paths) -> list[dict]:
 
 
 def _cache_spec(cfg, train_paths, val_paths) -> dict:
-    checkpoint = Path(cfg.ckpt).expanduser().resolve()
+    checkpoint = Path(cfg.pretrained_ckpt).expanduser().resolve()
     checkpoint_stat = checkpoint.stat()
     return {
         "version": EMBEDDING_CACHE_VERSION,
@@ -102,7 +127,7 @@ def _cache_path(cfg, train_paths, val_paths):
     cache_root = Path(cfg.embedding_cache_dir).expanduser()
     if not cache_root.is_absolute():
         cache_root = PROJECT_ROOT / cache_root
-    filename = f"{Path(cfg.ckpt).stem}-{digest}.pt"
+    filename = f"{Path(cfg.pretrained_ckpt).stem}-{digest}.pt"
     return cache_root / cfg.dataset_name / filename, spec
 
 
@@ -143,7 +168,7 @@ def encode_adata(
     max_len: int,
     device: str,
 ) -> torch.Tensor:
-    coords = np.asarray(adata.obsm[spatial_key], dtype=np.float32) / 100.0
+    coords = normalize_coordinates(adata.obsm[spatial_key])
     gene_ids = np.array(
         [tokenizer.encode_gene(str(gene)) for gene in adata.var_names],
         dtype=np.int64,
@@ -165,7 +190,7 @@ def encode_adata(
     expression = (
         adata.X.toarray() if hasattr(adata.X, "toarray") else np.asarray(adata.X)
     ).astype(np.float32)
-    order = hilbert_order(coords) if len(coords) > patch_size else np.arange(len(coords))
+    order = hilbert_order(coords)
     outputs = []
 
     for start in range(0, len(coords), patch_size):
@@ -213,7 +238,10 @@ def _encode_adatas(model, tokenizer, adatas, description, cfg, max_len):
 
 
 def _encode_splits(cfg, train_paths, val_paths):
-    model, tokenizer, d_model, max_len = load_encoder(cfg.ckpt, cfg.device)
+    model, tokenizer, d_model, max_len = load_encoder(
+        cfg.pretrained_ckpt,
+        cfg.device,
+    )
     train_adatas = _read_adatas(train_paths)
     val_adatas = _read_adatas(val_paths)
     train_features = _encode_adatas(
@@ -230,7 +258,7 @@ def _encode_splits(cfg, train_paths, val_paths):
 
 def embed_splits(cfg):
     """Return train/val embeddings, optionally backed by a CPU cache."""
-    data_dir = Path(cfg.data_path).expanduser()
+    data_dir = _resolve_dataset_root(cfg)
     train_paths = _h5ad_paths(data_dir / "train")
     val_paths = _h5ad_paths(data_dir / "val")
     if not cfg.embedding_cache_dir:

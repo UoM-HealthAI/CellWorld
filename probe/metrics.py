@@ -1,47 +1,51 @@
 import torch
+import torch.nn.functional as F
 
 
-def mse(prediction, target):
-    return ((prediction - target) ** 2).mean().item()
+def accuracy(outputs, targets):
+    return (outputs.argmax(-1) == targets).float().mean().item()
 
 
-def mae(prediction, target):
-    return (prediction - target).abs().mean().item()
-
-
-def pcc(prediction, target):
-    """Mean column-wise Pearson correlation over non-constant columns."""
-    prediction = prediction - prediction.mean(0, keepdim=True)
-    target = target - target.mean(0, keepdim=True)
-    prediction_var = prediction.square().mean(0)
-    target_var = target.square().mean(0)
-    correlation = (prediction * target).mean(0) / (
-        prediction_var.clamp_min(1e-8).sqrt()
-        * target_var.clamp_min(1e-8).sqrt()
-        + 1e-8
-    )
-    valid = (prediction_var > 1e-8) & (target_var > 1e-8)
-    return correlation[valid].mean().item() if valid.any() else 0.0
-
-
-def accuracy(logits, labels):
-    return (logits.argmax(-1) == labels).float().mean().item()
-
-
-def macro_f1(logits, labels, n_classes):
-    predictions = logits.argmax(-1)
-    scores = torch.zeros(n_classes, device=labels.device)
-    for class_id in range(n_classes):
+def macro_f1(outputs, targets, num_classes):
+    predictions = outputs.argmax(-1)
+    scores = []
+    for class_index in range(num_classes):
+        support = (targets == class_index).sum()
+        if support == 0:
+            continue
         true_positive = (
-            (predictions == class_id) & (labels == class_id)
-        ).sum().float()
+            (predictions == class_index) & (targets == class_index)
+        ).sum()
         false_positive = (
-            (predictions == class_id) & (labels != class_id)
-        ).sum().float()
+            (predictions == class_index) & (targets != class_index)
+        ).sum()
         false_negative = (
-            (predictions != class_id) & (labels == class_id)
-        ).sum().float()
+            (predictions != class_index) & (targets == class_index)
+        ).sum()
         denominator = 2 * true_positive + false_positive + false_negative
-        if denominator > 0:
-            scores[class_id] = 2 * true_positive / denominator
-    return scores.mean().item()
+        scores.append(
+            2 * true_positive.float() / denominator
+            if denominator > 0
+            else outputs.new_zeros(())
+        )
+    return torch.stack(scores).mean().item() if scores else 0.0
+
+
+def mse(predictions, targets):
+    return F.mse_loss(predictions, targets).item()
+
+
+def mae(predictions, targets):
+    return F.l1_loss(predictions, targets).item()
+
+
+def pcc(predictions, targets):
+    predictions = predictions - predictions.mean(0)
+    targets = targets - targets.mean(0)
+    prediction_var = predictions.square().mean(0)
+    target_var = targets.square().mean(0)
+    valid = (prediction_var > 1e-8) & (target_var > 1e-8)
+    correlations = (predictions * targets).mean(0)[valid] / torch.sqrt(
+        prediction_var[valid] * target_var[valid]
+    )
+    return correlations.mean().item() if valid.any() else 0.0

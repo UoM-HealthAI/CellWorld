@@ -5,7 +5,6 @@ import yaml
 
 
 TASKS = {"annotation", "region_prediction", "niche_prediction"}
-TUNING_MODES = {"head_only", "full"}
 HEAD_TYPES = {"linear", "mlp"}
 TRAIN_SAMPLING_MODES = {"hilbert", "knn"}
 
@@ -17,15 +16,14 @@ class FinetuneConfig:
     data_variant: str = "hvg"
     dataset_name: str = ""
     task: str = "annotation"
+    target_key: str = ""
     output_dir: str = "output/finetune"
 
     spatial_key: str = "spatial"
     train_sampling: str = "hilbert"
     train_sampling_options: dict = field(default_factory=dict)
     patch_size: int = 4096
-    radius_idx: int = 3
 
-    tuning_mode: str = "full"
     head_type: str = "linear"
     hidden_dim: int = 256
     dropout: float = 0.1
@@ -43,13 +41,16 @@ class FinetuneConfig:
     seed: int = 42
 
     def validate(self):
-        for name in ("pretrained_ckpt", "data_path", "dataset_name"):
+        for name in (
+            "pretrained_ckpt",
+            "data_path",
+            "dataset_name",
+            "target_key",
+        ):
             if not getattr(self, name):
                 raise ValueError(f"{name} is required")
         if self.task not in TASKS:
             raise ValueError(f"unknown task: {self.task}")
-        if self.tuning_mode not in TUNING_MODES:
-            raise ValueError(f"unknown tuning_mode: {self.tuning_mode}")
         if self.head_type not in HEAD_TYPES:
             raise ValueError(f"unknown head_type: {self.head_type}")
         if self.train_sampling not in TRAIN_SAMPLING_MODES:
