@@ -9,7 +9,7 @@ from finetune.model import CellWorldFinetuneModel
 from finetune.tasks import TaskState, task_from_state
 
 
-CHECKPOINT_SCHEMA_VERSION = 2
+CHECKPOINT_SCHEMA_VERSION = 3
 
 
 def save_finetuned_checkpoint(

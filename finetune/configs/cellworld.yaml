@@ -2,7 +2,7 @@ pretrained_ckpt: /path/to/pretrained/checkpoint.pt
 data_path: /path/to/downstream/data
 data_variant: hvg
 dataset_name: my_dataset
-task: annotation
+task: classification
 target_key: cell_type
 output_dir: output/finetune
 

@@ -4,7 +4,7 @@ from pathlib import Path
 import yaml
 
 
-TASKS = {"annotation", "region_prediction", "niche_prediction"}
+TASKS = {"classification", "regression"}
 HEAD_TYPES = {"linear", "mlp"}
 TRAIN_SAMPLING_MODES = {"hilbert", "knn"}
 
@@ -15,7 +15,7 @@ class FinetuneConfig:
     data_path: str = ""
     data_variant: str = "hvg"
     dataset_name: str = ""
-    task: str = "annotation"
+    task: str = "classification"
     target_key: str = ""
     output_dir: str = "output/finetune"
 

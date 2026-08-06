@@ -25,6 +25,7 @@ def fit_probe(
     patience,
     seed,
     evaluate,
+    loss_fn,
     monitor,
     mode,
 ):
@@ -51,7 +52,8 @@ def fit_probe(
         permutation = torch.randperm(len(train_features), generator=generator)
         for start in range(0, len(train_features), batch_size):
             indices = permutation[start : start + batch_size]
-            loss = model.loss(train_features[indices], train_labels[indices])
+            predictions = model(train_features[indices])
+            loss = loss_fn(predictions, train_labels[indices])
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()

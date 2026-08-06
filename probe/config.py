@@ -5,7 +5,7 @@ import yaml
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-TASKS = {"annotation", "region_prediction", "niche_prediction"}
+TASKS = {"classification", "regression"}
 
 
 @dataclass
@@ -14,7 +14,7 @@ class ProbeConfig:
     data_path: str = ""
     data_variant: str = "hvg"
     dataset_name: str = ""
-    task: str = "annotation"
+    task: str = "classification"
     target_key: str = ""
     output_dir: str = "output/probe"
 

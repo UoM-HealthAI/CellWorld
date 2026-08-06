@@ -90,7 +90,7 @@ Resume from a checkpoint:
 GPUS=1 ./train.sh training.resume=/path/to/checkpoints/last.pt
 ```
 
-## Frozen-encoder probes
+## Linear probing
 
 Install the optional probe dependencies:
 
@@ -98,9 +98,21 @@ Install the optional probe dependencies:
 python -m pip install -e '.[probe]'
 ```
 
-Probe data is read from `<data_path>/train/**/*.h5ad` and
-`<data_path>/val/**/*.h5ad`. The available tasks are `annotation`,
-`region_prediction`, and `niche_prediction`.
+Linear-probe data is read from `<data_path>/train/**/*.h5ad` and
+`<data_path>/val/**/*.h5ad`. The encoder is frozen and only a linear head is
+trained. The interface supports two general problem types:
+
+| Task | Target | Example applications |
+|---|---|---|
+| `classification` | categorical `adata.obs[target_key]` | cell-type annotation; tissue-region prediction |
+| `regression` | numeric `adata.obs[target_key]` or `adata.obsm[target_key]` | scalar regression; precomputed niche-composition prediction |
+
+Application-specific target construction is intentionally kept outside the
+core API. For example, a preprocessing script can compute a row-normalized
+neighborhood-composition matrix and store it in `adata.obsm` for vector
+regression; CellWorld consumes the supplied numerical target without applying
+task-specific normalization. Optional vector-output names can be stored in
+`adata.uns[f"{target_key}_columns"]`.
 
 ```bash
 python -m probe \
@@ -108,18 +120,17 @@ python -m probe \
   --pretrained-ckpt /path/to/pretrained/checkpoint.pt \
   --data-path /path/to/downstream/data \
   --dataset-name my_dataset \
-  --task annotation \
+  --task classification \
   --target-key cell_type
 ```
 
-Probe and finetune share the same `task`, `target_key`, data-path, dataset,
-spatial-key, and patch-size interface. Probe caches frozen embeddings and
-trains only a linear head; finetune updates the encoder and its supervised
-head.
+Linear probing and fine-tuning share the same `task`, `target_key`, data-path,
+dataset, spatial-key, and patch-size interface. Linear probing caches frozen
+embeddings and writes metrics without saving a model checkpoint.
 
-## Finetuning and inference
+## Fine-tuning and inference
 
-Install the optional dependencies and finetune the encoder plus a supervised
+Install the optional dependencies and fine-tune the encoder plus a supervised
 head:
 
 ```bash
@@ -129,24 +140,18 @@ python -m finetune \
   --pretrained-ckpt /path/to/pretrained/checkpoint.pt \
   --data-path /path/to/downstream/data \
   --dataset-name my_dataset \
-  --task annotation \
+  --task classification \
   --target-key cell_type
 ```
 
-The available tasks are `annotation`, `region_prediction`, and
-`niche_prediction`. Finetuning always updates the full encoder and supervised
-head; frozen-encoder evaluation belongs in `probe/`. The default head is
-linear. Training uses complete FOVs when they fit within `patch_size`, and
-deterministic, non-overlapping Hilbert chunks for larger FOVs. Validation is
-always deterministic and exhaustive.
-
-`target_key` names the supervised target supplied by the user. Annotation and
-region prediction read it from `adata.obs`; niche prediction reads a
-precomputed composition matrix from `adata.obsm`. Niche radius selection and
-target construction happen upstream and are not finetuning hyperparameters.
+Fine-tuning uses the same `classification` and `regression` tasks described
+above, but updates the full encoder together with its supervised head. The
+default head is linear. Training uses complete FOVs when they fit within
+`patch_size`, and deterministic, non-overlapping Hilbert chunks for larger
+FOVs. Validation is always deterministic and exhaustive.
 
 The earlier overlapping KNN sampler is also available without changing the
-training loop. Select it in the finetuning config when an experiment needs
+training loop. Select it in the fine-tuning config when an experiment needs
 epoch-resampled local neighborhoods:
 
 ```yaml
@@ -159,7 +164,7 @@ train_sampling_options:
 Hilbert remains the default paper path. KNN uses farthest-point seeds and
 keeps validation and inference on exhaustive Hilbert chunks.
 
-Multi-GPU finetuning is launched with `torchrun`:
+Multi-GPU fine-tuning is launched with `torchrun`:
 
 ```bash
 torchrun --standalone --nproc_per_node=4 -m finetune \
@@ -167,7 +172,7 @@ torchrun --standalone --nproc_per_node=4 -m finetune \
   --pretrained-ckpt /path/to/pretrained/checkpoint.pt \
   --data-path /path/to/downstream/data \
   --dataset-name my_dataset \
-  --task annotation \
+  --task classification \
   --target-key cell_type \
   --gradient-accumulation-steps 2
 ```
@@ -177,11 +182,11 @@ steps, even when FOVs contain different numbers of cells. The local FOV batch
 size is 1. The example above therefore has
 a global FOV batch size of `4 GPUs × 2 accumulation steps = 8`.
 
-Finetuned checkpoints are self-contained and can be used on a single h5ad:
+Fine-tuned checkpoints are self-contained and can be used on a single h5ad:
 
 ```bash
 python -m finetune.infer \
-  --ckpt output/finetune/annotation/my_dataset/seed42/best.pt \
+  --ckpt output/finetune/classification/my_dataset/seed42/best.pt \
   --input /path/to/slide.h5ad \
   --output /path/to/slide.predicted.h5ad
 ```
@@ -205,7 +210,7 @@ configs/       Structured configuration and model-size recipes
 data/          Memmap dataset, patch sampling, and vocabularies
 masking/       Random cell masking
 model/         Cell tokenizer, spatial encoder, predictor, and JEPA model
-probe/         Frozen annotation, region-prediction, and niche-prediction probes
+probe/         Frozen-encoder linear probes for classification and regression
 finetune/      Supervised adaptation and h5ad inference
 engines.py     DDP training, validation, checkpointing, and resume
 train.py       Python entry point

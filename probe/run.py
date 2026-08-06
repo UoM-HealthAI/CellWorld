@@ -1,17 +1,12 @@
 import argparse
 
 from probe.config import TASKS, load_config
-from probe.tasks import (
-    run_annotation,
-    run_niche_prediction,
-    run_region_prediction,
-)
+from probe.tasks import run_classification, run_regression
 
 
 TASK_RUNNERS = {
-    "annotation": run_annotation,
-    "region_prediction": run_region_prediction,
-    "niche_prediction": run_niche_prediction,
+    "classification": run_classification,
+    "regression": run_regression,
 }
 
 
