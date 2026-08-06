@@ -4,10 +4,10 @@ from pathlib import Path
 import numpy as np
 import scanpy as sc
 import torch
-from hilbertcurve.hilbertcurve import HilbertCurve
 from torch.utils.data import Dataset
 
 from data.dataset import pack_gene_inputs, select_topk_genes
+from finetune.sampling import build_patch_sampler
 
 
 def h5ad_paths(data_dir):
@@ -39,34 +39,6 @@ def normalize_coordinates(coordinates):
     if scale > 0:
         coordinates /= scale
     return coordinates * 100
-
-
-def hilbert_order(coordinates, grid_size=512):
-    epsilon = 1e-6
-    x = coordinates[:, 0].astype(np.float32)
-    y = coordinates[:, 1].astype(np.float32)
-    x_min, y_min = float(x.min()), float(y.min())
-    x_scale = max(float(x.max()) - x_min, epsilon)
-    y_scale = max(float(y.max()) - y_min, epsilon)
-    quantized_x = np.clip(
-        np.round((x - x_min) / x_scale * (grid_size - 1)),
-        0,
-        grid_size - 1,
-    ).astype(np.uint32)
-    quantized_y = np.clip(
-        np.round((y - y_min) / y_scale * (grid_size - 1)),
-        0,
-        grid_size - 1,
-    ).astype(np.uint32)
-    curve = HilbertCurve(int(np.log2(grid_size)), 2)
-    distances = np.asarray(
-        [
-            curve.distance_from_point([int(x_value), int(y_value)])
-            for x_value, y_value in zip(quantized_x, quantized_y)
-        ],
-        dtype=np.uint64,
-    )
-    return np.argsort(distances, kind="mergesort")
 
 
 @dataclass(frozen=True)
@@ -147,8 +119,8 @@ def _build_patch_sample(
     return sample
 
 
-class H5ADHilbertDataset(Dataset):
-    """Deterministic, exhaustive Hilbert patches over one or more slides."""
+class H5ADPatchDataset(Dataset):
+    """H5AD-backed samples driven by a spatial patch sampler."""
 
     def __init__(
         self,
@@ -160,27 +132,32 @@ class H5ADHilbertDataset(Dataset):
         max_len,
         spatial_key,
         with_targets,
+        patch_sampler="hilbert",
+        sampler_options=None,
+        seed_base=0,
     ):
         self.task = task
-        self.patch_size = int(patch_size)
         self.max_len = int(max_len)
         self.with_targets = with_targets
         self.slides = [
             _load_slide(path, tokenizer, spatial_key) for path in paths
         ]
-        self.patches = []
-        for slide_index, slide in enumerate(self.slides):
-            order = hilbert_order(slide.coordinates)
-            for start in range(0, len(order), self.patch_size):
-                self.patches.append(
-                    (slide_index, order[start : start + self.patch_size])
-                )
+        self.patch_sampler = build_patch_sampler(
+            patch_sampler,
+            [slide.coordinates for slide in self.slides],
+            patch_size,
+            seed_base=seed_base,
+            options=sampler_options,
+        )
+
+    def set_epoch(self, epoch):
+        self.patch_sampler.set_epoch(epoch)
 
     def __len__(self):
-        return len(self.patches)
+        return len(self.patch_sampler)
 
     def __getitem__(self, index):
-        slide_index, cell_indices = self.patches[index]
+        slide_index, cell_indices = self.patch_sampler[index]
         return _build_patch_sample(
             self.slides[slide_index],
             slide_index,
@@ -192,7 +169,7 @@ class H5ADHilbertDataset(Dataset):
 
 
 def collate_finetune(samples):
-    """Collate one Hilbert-ordered FOV chunk for encoder finetuning."""
+    """Collate one spatial FOV patch for encoder finetuning."""
     if len(samples) != 1:
         raise ValueError("finetune requires a local FOV batch size of 1")
     sample = samples[0]

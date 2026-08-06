@@ -8,7 +8,7 @@ from torch.utils.data import DataLoader
 
 from data.tokenizer import Tokenizer
 from finetune.checkpoint import load_finetuned_checkpoint
-from finetune.data import H5ADHilbertDataset, collate_finetune
+from finetune.data import H5ADPatchDataset, collate_finetune
 
 
 @torch.no_grad()
@@ -26,7 +26,7 @@ def predict_h5ad(
     max_len = int(
         payload["architecture"]["model"]["gene_encoder"]["max_len"]
     )
-    dataset = H5ADHilbertDataset(
+    dataset = H5ADPatchDataset(
         [Path(input_path)],
         Tokenizer(),
         task,

@@ -1,6 +1,12 @@
 import argparse
 
-from finetune.config import HEAD_TYPES, TASKS, TUNING_MODES, load_config
+from finetune.config import (
+    HEAD_TYPES,
+    TASKS,
+    TRAIN_SAMPLING_MODES,
+    TUNING_MODES,
+    load_config,
+)
 from finetune.trainer import is_main_process, train
 
 
@@ -23,6 +29,7 @@ def main():
     parser.add_argument("--max-epochs", type=int)
     parser.add_argument("--patience", type=int)
     parser.add_argument("--gradient-accumulation-steps", type=int)
+    parser.add_argument("--train-sampling", choices=TRAIN_SAMPLING_MODES)
     parser.add_argument("--patch-size", type=int)
     parser.add_argument("--radius-idx", type=int)
     parser.add_argument("--device")

@@ -131,6 +131,20 @@ complete FOVs when they fit within `patch_size`, and deterministic,
 non-overlapping Hilbert chunks for larger FOVs. Validation is always
 deterministic and exhaustive.
 
+The earlier overlapping KNN sampler is also available without changing the
+training loop. Select it in the finetuning config when an experiment needs
+epoch-resampled local neighborhoods:
+
+```yaml
+train_sampling: knn
+train_sampling_options:
+  oversample: 2
+  target_cells_per_subslide: 50000
+```
+
+Hilbert remains the default paper path. KNN uses farthest-point seeds and
+keeps validation and inference on exhaustive Hilbert chunks.
+
 Multi-GPU finetuning is launched with `torchrun`:
 
 ```bash

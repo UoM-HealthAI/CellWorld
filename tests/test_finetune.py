@@ -9,7 +9,7 @@ pytest.importorskip("hilbertcurve")
 
 from data.tokenizer import Tokenizer
 from finetune.data import (
-    H5ADHilbertDataset,
+    H5ADPatchDataset,
     collate_finetune,
 )
 from finetune.trainer import _loss_scale
@@ -46,7 +46,7 @@ def _write_slide(tmp_path):
 
 
 def test_hilbert_sampling_is_exhaustive(tmp_path):
-    dataset = H5ADHilbertDataset(
+    dataset = H5ADPatchDataset(
         [_write_slide(tmp_path)],
         Tokenizer(),
         IndexTask(),
@@ -64,6 +64,36 @@ def test_hilbert_sampling_is_exhaustive(tmp_path):
     batch = collate_finetune([samples[0]])
     assert batch["model_batch"]["coordinates"].shape == (1, 5, 2)
     assert batch["targets"].shape == (1, 5)
+
+
+def test_knn_sampling_is_epoch_resampled(tmp_path):
+    dataset = H5ADPatchDataset(
+        [_write_slide(tmp_path)],
+        Tokenizer(),
+        IndexTask(),
+        patch_size=4,
+        max_len=4,
+        spatial_key="spatial",
+        with_targets=True,
+        patch_sampler="knn",
+        sampler_options={"oversample": 2},
+        seed_base=42,
+    )
+
+    epoch_zero = [
+        dataset.patch_sampler[index][1] for index in range(len(dataset))
+    ]
+    dataset.set_epoch(1)
+    epoch_one = [
+        dataset.patch_sampler[index][1] for index in range(len(dataset))
+    ]
+
+    assert len(dataset) == 4
+    assert all(len(cell_indices) == 4 for cell_indices in epoch_zero)
+    assert any(
+        not np.array_equal(first, second)
+        for first, second in zip(epoch_zero, epoch_one)
+    )
 
 
 def test_ddp_loss_scale_is_globally_cell_weighted():

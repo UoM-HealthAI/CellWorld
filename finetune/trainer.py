@@ -16,7 +16,7 @@ from torch.utils.data import DataLoader, DistributedSampler
 from data.tokenizer import Tokenizer
 from finetune.checkpoint import save_finetuned_checkpoint
 from finetune.data import (
-    H5ADHilbertDataset,
+    H5ADPatchDataset,
     collate_finetune,
     h5ad_paths,
     resolve_dataset_root,
@@ -169,7 +169,7 @@ def train(config):
         model = DDP(model, device_ids=device_ids)
     bare_model = _bare_model(model)
 
-    train_dataset = H5ADHilbertDataset(
+    train_dataset = H5ADPatchDataset(
         train_paths,
         tokenizer,
         task,
@@ -177,8 +177,11 @@ def train(config):
         max_len=max_len,
         spatial_key=config.spatial_key,
         with_targets=True,
+        patch_sampler=config.train_sampling,
+        sampler_options=config.train_sampling_options,
+        seed_base=config.seed,
     )
-    val_dataset = H5ADHilbertDataset(
+    val_dataset = H5ADPatchDataset(
         val_paths,
         tokenizer,
         task,
@@ -252,6 +255,7 @@ def train(config):
     )
 
     for epoch in range(config.max_epochs):
+        train_dataset.set_epoch(epoch)
         if train_sampler is not None:
             train_sampler.set_epoch(epoch)
         model.train()

@@ -6,6 +6,8 @@ task: annotation
 output_dir: output/finetune
 
 spatial_key: spatial
+train_sampling: hilbert
+train_sampling_options: {}
 patch_size: 4096
 radius_idx: 3
 

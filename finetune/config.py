@@ -1,4 +1,4 @@
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 import yaml
@@ -7,6 +7,7 @@ import yaml
 TASKS = {"annotation", "region_prediction", "niche_prediction"}
 TUNING_MODES = {"head_only", "full"}
 HEAD_TYPES = {"linear", "mlp"}
+TRAIN_SAMPLING_MODES = {"hilbert", "knn"}
 
 
 @dataclass
@@ -19,6 +20,8 @@ class FinetuneConfig:
     output_dir: str = "output/finetune"
 
     spatial_key: str = "spatial"
+    train_sampling: str = "hilbert"
+    train_sampling_options: dict = field(default_factory=dict)
     patch_size: int = 4096
     radius_idx: int = 3
 
@@ -49,6 +52,10 @@ class FinetuneConfig:
             raise ValueError(f"unknown tuning_mode: {self.tuning_mode}")
         if self.head_type not in HEAD_TYPES:
             raise ValueError(f"unknown head_type: {self.head_type}")
+        if self.train_sampling not in TRAIN_SAMPLING_MODES:
+            raise ValueError(f"unknown train_sampling: {self.train_sampling}")
+        if not isinstance(self.train_sampling_options, dict):
+            raise ValueError("train_sampling_options must be a mapping")
         if self.precision not in {"fp32", "bf16"}:
             raise ValueError(f"unknown precision: {self.precision}")
         if self.patch_size < 1:
